@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Отклик · Установка для Windows</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f6fa;color:#202344;min-height:100vh;display:grid;place-items:center;font:16px/1.55 system-ui,sans-serif;padding:20px}
+main{width:min(100%,480px);background:white;border-radius:24px;padding:clamp(24px,6vw,42px);box-shadow:0 14px 65px #2720580d}
+header{display:flex;align-items:center;gap:12px;font-size:22px;font-weight:700}svg{width:44px;height:44px}
+h1{font-size:28px;line-height:1.25;letter-spacing:-.7px;margin:30px 0 12px}
+p{margin:0 0 22px;color:#525673}button{width:100%;background:#564ada;color:white;font:600 16px system-ui;border:0;border-radius:12px;padding:15px;cursor:pointer}button:hover{background:#4538be}
+button:disabled{opacity:.7;cursor:wait}footer{border-top:1px solid #e8e9f1;margin-top:24px;padding-top:18px;color:#656981;font-size:14px}
+</style></head><body>
+<main><header><svg viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="13" fill="#6156e8"/><path d="M11 16a6 6 0 016-6h14a6 6 0 016 6v11a6 6 0 01-6 6h-9l-9 7v-9a6 6 0 01-2-4z" fill="white"/><path d="m18 22 4 4 9-9" stroke="#6156e8" fill="none" stroke-width="3.5" stroke-linecap="round"/></svg>Отклик</header>
+<h1 id="title">Установка по приглашению</h1>
+<p id="status" role="status">Откройте полную ссылку от владельца приложения, включая часть после знака #.</p>
+<button hidden id="download">Скачать установщик</button>
+<footer>Windows 10 или 11 · x64<br>Локальную модель ИИ можно скачать в приложении. Для неё потребуется ещё 2,5 ГБ.</footer>
+</main><script>
+'use strict';
+const b64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+async function digest(bytes){
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();
+}
+async function getFile(path){
+  const response=await fetch(path,{cache:'no-store',credentials:'omit',redirect:'error'});
+  if(!response.ok) throw Error('network');
+  return response;
+}
+async function releaseInfo(){
+  const doc=await (await getFile('Otklik-Update.json')).json();
+  const payload=b64(doc.payload);
+  const rsa=await crypto.subtle.importKey('jwk',{kty:'RSA',n:'2jNyAEXJvs5uNXcAL2DzU-Ey6_HSCa9-85QHM2zgwnYTcIY1TH1_VnY399Ke4CpazpR9kSr7IAOzxqFmX2dOechLT9Bw0XgxayIAKlZ0vM9LhF_wzfodKIaaWGiXcfQwACdndwz4pvM_ovb1rgzvDO9onITZAv_QgLZRiavXULWSuTwprPs1sPKhigk_9aAAGJyQis-sP1enYwRMuJelteY07TQPQbZA1HPf6Jmw6-phwwZN6dW-8Zm32H6vCUx8eLYeGOgd088KTU7sH5e1CTcohEtb0_Qe6ultel4Fyt0r5Wm75zzVlAnlx_5YQapJR60gJt9Iz-rLCCrar7v99lMXkk42CwT9Z0YTRS5ItGk2lnfr3ZxdKzL8Mc8w3gxmj4fUO2qrP8JkLGLfIj_iRf5nLl9oQGAR1mJEfIp5J5KxGnj_wety5GfR7X2ICV0ct4bdrBbFBRGDSWQOTSlAPG5LpexuM_rQ3jk-XRoL8uynDVtM3BDwQtyLe2SQDvBd',e:'AQAB'}, {name:'RSASSA-PKCS1-v1_5',hash:'SHA-256'},false,['verify']);
+  if(!await crypto.subtle.verify('RSASSA-PKCS1-v1_5',rsa,b64(doc.signature),payload))throw Error('signature');
+  const r=JSON.parse(new TextDecoder().decode(payload));
+  if(r.app!=='Otklik'||!/^\d+\.\d+\.\d+$/.test(r.version)||!(r.size>0&&r.size<=262144000))throw Error('manifest');
+  return r;
+}
+async function installer(r,token){
+  const bytes=new Uint8Array(await (await getFile('Otklik-'+r.version+'.bin')).arrayBuffer());
+  if(bytes.length!==32+Math.floor(r.size/16)*16||await digest(bytes)!==r.cipherSha256)throw Error('package');
+  const secret=b64(token.replaceAll('-','+').replaceAll('_','/')+'=');
+  const key=await crypto.subtle.importKey('raw',secret,'AES-CBC',false,['decrypt']);
+  const exe=await crypto.subtle.decrypt({name:'AES-CBC',iv:bytes.subarray(0,16)},key,bytes.subarray(16));
+  if(exe.byteLength!==r.size||await digest(exe)!==r.sha256)throw Error('installer');
+  return exe;
+}
+async function start(){
+  const token=location.hash.slice(1);
+  if(!/^[\w-]{43}$/.test(token))return;
+  const status=document.getElementById('status'),btn=document.getElementById('download');
+  try{
+    status.textContent='Проверяем подпись выпуска…';
+    const r=await releaseInfo();
+    document.getElementById('title').textContent='Отклик '+r.version+' для Windows';
+    status.textContent='Скачайте и запустите установщик. Если Отклик уже открыт, закройте его перед установкой.';
+    btn.textContent='Скачать для Windows · '+(r.size/1e6).toFixed(1).replace('.',',')+' МБ';
+    btn.hidden=false;
+    btn.onclick=async()=>{
+      btn.disabled=true;
+      status.textContent='Загружаем и проверяем установщик…';
+      try{
+        const exe=await installer(r,token);
+        const url=URL.createObjectURL(new Blob([exe],{type:'application/octet-stream'}));
+        const a=document.createElement('a');a.href=url;a.download='Otklik-Setup.exe';a.click();
+        setTimeout(()=>URL.revokeObjectURL(url),60000);
+        status.textContent='Файл проверен. Откройте Otklik-Setup.exe в загрузках браузера.';
+      }catch{status.textContent='Не удалось получить установщик. Проверьте подключение и попросите владельца прислать полную действующую ссылку.'}
+      finally{btn.disabled=false}
+    };
+  }catch{status.textContent='Не удалось проверить выпуск. Обновите страницу через несколько минут.'}
+}
+start();
+</script></body></html>
